@@ -10,6 +10,7 @@ import java.security.CodeSource;
 import java.util.Enumeration;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.logging.Level;
 import java.util.regex.Pattern;
 
 public class ConfigManager {
@@ -66,7 +67,7 @@ public class ConfigManager {
                 }
             }
         } catch (Exception e) {
-            plugin.getLogger().log(java.util.logging.Level.SEVERE, "Failed to load resources", e);
+            plugin.getLogger().log(Level.SEVERE, "Failed to load resources", e);
         }
 
         File[] filesArr = dir.listFiles((d, name) -> regex.matcher(name).matches());

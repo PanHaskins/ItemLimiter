@@ -4,6 +4,7 @@ import me.panhaskins.itemLimiter.data.ConfigItems;
 import me.panhaskins.itemLimiter.model.EnchantRestriction;
 import me.panhaskins.itemLimiter.model.ItemRule;
 import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -21,36 +22,31 @@ public final class ItemUtils {
     /**
      * Returns true if any enchant on the item is over its configured max level.
      * Checks both stored enchants (enchanted books) and regular enchants (gear).
-     * Read-only, does not change the stack.
-     */
-    public static boolean hasOverLimitEnchant(ItemStack stack, ConfigItems items) {
-        return hasOverLimitEnchant(stack, items, null);
-    }
-
-    /**
-     * Same as {@link #hasOverLimitEnchant(ItemStack, ConfigItems)} but skips enchants whose
-     * {@code _ENCHANT} rule has a matching exception for {@code player} and {@code stack}.
+     * Read-only, does not change the stack. Skips enchants whose {@code _ENCHANT} rule is bypassed.
      */
     public static boolean hasOverLimitEnchant(ItemStack stack, ConfigItems items, Player player) {
         if (stack == null || !stack.hasItemMeta()) return false;
-        if (stack.getType() == Material.ENCHANTED_BOOK
-                && stack.getItemMeta() instanceof EnchantmentStorageMeta book) {
-            for (Map.Entry<Enchantment, Integer> entry : book.getStoredEnchants().entrySet()) {
-                if (isEnchantOverLimit(entry.getKey(), entry.getValue(), items, player, stack)) return true;
-            }
-            return false;
-        }
-        for (Map.Entry<Enchantment, Integer> entry : stack.getEnchantments().entrySet()) {
+        for (Map.Entry<Enchantment, Integer> entry : getEnchants(stack).entrySet()) {
             if (isEnchantOverLimit(entry.getKey(), entry.getValue(), items, player, stack)) return true;
         }
         return false;
     }
 
+    public static Map<Enchantment, Integer> getEnchants(ItemStack stack) {
+        return stack.getType() == Material.ENCHANTED_BOOK && stack.getItemMeta() instanceof EnchantmentStorageMeta book
+                ? book.getStoredEnchants()
+                : stack.getEnchantments();
+    }
+
+    public static void removeEnchant(ItemStack stack, Enchantment enchant) {
+        if (stack.getType() != Material.ENCHANTED_BOOK) stack.removeEnchantment(enchant);
+        else stack.editMeta(EnchantmentStorageMeta.class, book -> book.removeStoredEnchant(enchant));
+    }
+
     private static boolean isEnchantOverLimit(Enchantment enchantment, int level, ConfigItems items, Player player, ItemStack stack) {
         String key = enchantment.getKey().getKey().toUpperCase(Locale.ROOT) + "_ENCHANT";
-        boolean bypass = items.getItem(key)
-                .map(rule -> rule.exception().appliesTo(player, stack))
-                .orElse(false);
+        World world = player != null ? player.getWorld() : null;
+        boolean bypass = items.getItem(key).map(rule -> rule.isBypassed(world, player, stack)).orElse(false);
         if (bypass) return false;
         int max = items.getEnchantRestriction(key).map(EnchantRestriction::maxLevel).orElse(-1);
         if (max < 0) return false;
@@ -65,8 +61,9 @@ public final class ItemUtils {
         int count = 0;
         for (ItemStack invStack : player.getInventory().getContents()) {
             if (invStack == null || invStack.getType().isAir()) continue;
-            ItemRule rule = items.getItem(invStack).orElse(null);
-            if (rule == null || !rule.key().equals(target.key())) continue;
+            // A potion rule also covers splash, lingering and tipped arrow stacks
+            if (target.material() != Material.POTION && invStack.getType() != target.material()) continue;
+            if (items.getRules(invStack).stream().noneMatch(rule -> rule.key().equals(target.key()))) continue;
             if (target.exception().appliesTo(player, invStack)) continue;
             count += invStack.getAmount();
             if (stopAt > 0 && count >= stopAt) return count;
@@ -74,26 +71,17 @@ public final class ItemUtils {
         return count;
     }
 
-    /**
-     * Removes or lowers enchants on the item to fit configured caps.
-     *
-     * @param stack item to check
-     * @param items configuration provider
-     */
-    public static void capEnchantments(ItemStack stack, ConfigItems items) {
-        capEnchantments(stack, items, null);
+    public static void capEnchantments(ItemStack stack, ConfigItems items, Player player) {
+        capEnchantments(stack, items, player, player.getWorld());
     }
 
-    /**
-     * Same as {@link #capEnchantments(ItemStack, ConfigItems)} but honours each
-     * per-enchant exception when {@code player} or {@code stack} matches it.
-     */
-    public static void capEnchantments(ItemStack stack, ConfigItems items, Player player) {
+    /** Removes or lowers enchants on the item to fit configured caps. */
+    public static void capEnchantments(ItemStack stack, ConfigItems items, Player player, World world) {
         if (stack == null || stack.getType().isAir()) return;
 
         BiPredicate<String, ItemStack> hasBypass = (enchantKey, ref) ->
                 items.getItem(enchantKey)
-                        .map(rule -> rule.exception().appliesTo(player, ref))
+                        .map(rule -> rule.isBypassed(world, player, ref))
                         .orElse(false);
 
         Map<Enchantment, Integer> enchants = stack.getEnchantments();

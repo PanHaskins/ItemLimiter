@@ -7,6 +7,7 @@ import me.panhaskins.itemLimiter.listener.TriggerListener;
 import me.panhaskins.itemLimiter.listener.InventoryListener;
 import me.panhaskins.itemLimiter.data.ConfigItems;
 import me.panhaskins.itemLimiter.data.UsageTracker;
+import me.panhaskins.itemLimiter.model.Sources;
 import me.panhaskins.itemLimiter.utils.ConfigManager;
 import me.panhaskins.itemLimiter.utils.database.DatabaseManager;
 import me.panhaskins.itemLimiter.utils.database.QueryBuilder;
@@ -19,8 +20,16 @@ import me.panhaskins.itemLimiter.utils.item.materials.NexoMaterial;
 import me.panhaskins.itemLimiter.utils.item.materials.OraxenMaterial;
 import me.panhaskins.itemLimiter.utils.item.materials.VanillaMaterial;
 
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockDropItemEvent;
+import org.bukkit.event.block.BlockExplodeEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
+import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
+
+import java.util.logging.Level;
 
 public final class ItemLimiter extends JavaPlugin {
 
@@ -36,6 +45,7 @@ public final class ItemLimiter extends JavaPlugin {
         configManager = new ConfigManager(this, "items.yml", "config.yml", "messages.yml", "examples.yml");
         databaseManager = new DatabaseManager(this, configManager.getConfig("config.yml").getConfigurationSection("database"));
 
+        usageTracker = new UsageTracker(this, databaseManager, getLogger());
         try {
             QueryBuilder.create(databaseManager).createTable(
                     "usage_stats",
@@ -47,27 +57,47 @@ public final class ItemLimiter extends JavaPlugin {
                     "last_used TIMESTAMP",
                     "PRIMARY KEY (uuid, category, target, action)"
             );
-        } catch (QueryBuilder.QueryExecutionException e) {
-            getLogger().severe("Failed to create database table: " + e.getMessage());
+            usageTracker.loadCache();
+        } catch (QueryBuilder.QueryExecutionException | DatabaseManager.DatabaseConnectionException e) {
+            getLogger().log(Level.SEVERE, "Failed to open the database", e);
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
 
         materialRegistry = buildMaterialRegistry();
         items = new ConfigItems(this);
-        usageTracker = new UsageTracker(this, databaseManager, getLogger());
-        usageTracker.loadCache();
 
         PluginManager pluginManager = getServer().getPluginManager();
-        if (pluginManager.isPluginEnabled("packetevents")) {
+        boolean cooldowns = items.hasCooldowns();
+        if (cooldowns && pluginManager.isPluginEnabled("packetevents")) {
             cooldownPackets = new CooldownPacketListener(this);
             cooldownPackets.rebuildCache(items.buildMaterialIndex());
         }
 
         pluginManager.registerEvents(new InventoryListener(this), this);
-        pluginManager.registerEvents(new SourceListener(this), this);
-        pluginManager.registerEvents(new TriggerListener(this), this);
-        pluginManager.registerEvents(new PotionEffectListener(this), this);
+        if (cooldowns) {
+            // Register before SourceListener so cooldown blocks don't count
+            pluginManager.registerEvents(new TriggerListener(this), this);
+        }
+        SourceListener sources = new SourceListener(this);
+        pluginManager.registerEvents(sources, this);
+        if (!items.isRestricted(Sources.BLOCK_DROPS)) {
+            BlockDropItemEvent.getHandlerList().unregister(sources);
+            if (!items.isRestricted(Sources.FURNACE)) BlockBreakEvent.getHandlerList().unregister(sources);
+        }
+        if (items.isRestricted(Sources.FURNACE)) {
+            pluginManager.registerEvent(InventoryMoveItemEvent.class, sources, EventPriority.HIGHEST,
+                    (listener, event) -> sources.onFurnaceHopper((InventoryMoveItemEvent) event), this, true);
+            pluginManager.registerEvent(EntityExplodeEvent.class, sources, EventPriority.MONITOR, (listener, event) -> {
+                EntityExplodeEvent explosion = (EntityExplodeEvent) event;
+                sources.onFurnaceExplode(explosion.blockList(), explosion.getExplosionResult());
+            }, this, true);
+            pluginManager.registerEvent(BlockExplodeEvent.class, sources, EventPriority.MONITOR, (listener, event) -> {
+                BlockExplodeEvent explosion = (BlockExplodeEvent) event;
+                sources.onFurnaceExplode(explosion.blockList(), explosion.getExplosionResult());
+            }, this, true);
+        }
+        if (items.hasPotionLimits()) pluginManager.registerEvents(new PotionEffectListener(this), this);
     }
 
     @Override
@@ -77,7 +107,7 @@ public final class ItemLimiter extends JavaPlugin {
             cooldownPackets = null;
         }
         getServer().getAsyncScheduler().cancelTasks(this);
-        if (usageTracker != null) usageTracker.saveAll();
+        if (usageTracker != null) usageTracker.savePending();
         if (databaseManager != null) databaseManager.close();
     }
 

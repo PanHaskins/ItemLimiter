@@ -11,7 +11,7 @@ example_item:
       - CONSUME # When player ate the item
       - THROW # throw projectile (e.g. snowball, egg, ender pearl, trident, splash potion)
       - BLOCK_BREAK # break block with item (e.g. pickaxe, shovel, axe, hoe)
-      - INTERACT # interact with entity (e.g. shearing, stripping, unoxidizing, waxing, get honeycomb from beehive/bee_nest)
+      - INTERACT # right-click with the item (e.g. shearing, stripping, unoxidizing, waxing, get honeycomb from beehive/bee_nest)
   blacklist_sources:
     - CRAFTING # Contains Crafting Table, Crafter
     - FURNACE # Contains Furnace, Blast Furnace, Smoker
@@ -23,14 +23,14 @@ example_item:
     - BLOCK_DROPS # Drops from all of blocks
     - FISHING # Catch fish with fishing rod
     - SHEARING # Shearing sheep, mooshroom, snow golem, bogged (player or dispenser)
-  worlds: # if empty, then all worlds are allowed
-    blacklist: true # make list of whitelisted worlds or blacklisted worlds
+  worlds: # if empty, the rule works in all worlds
+    blacklist: true # true = rule is off in the listed worlds, false = rule works only there
     list:
       - "example_world"
-  # Exception — fully bypass the rule for either a permission holder OR a matching ItemStack.
-  # Both sub-sections are optional; an absent field is skipped entirely (no permission check, no item match).
+  # Exception: fully bypass the rule for either a permission holder OR a matching ItemStack.
+  # Both sub-sections are optional. An absent field is skipped entirely (no permission check, no item match).
   exception:
-    # permission accepts a single string, a list, or both — all forms are merged and deduplicated.
+    # permission accepts a single string, a list, or both. All forms are merged and deduplicated.
     permission: "itemlimiter.bypass.example_item.single"
     permissions:
       - "itemlimiter.bypass.example_item"
@@ -48,7 +48,7 @@ example_item:
         lore:
           - "&7Server reward"
         custom_model_data: 42
-      AnyRewardItem: # material omitted — match any item carrying this lore line
+      AnyRewardItem: # material omitted, match any item carrying this lore line
         lore:
           - "&7Server reward"
         # Available fields (DeluxeMenus-compatible):
@@ -56,7 +56,7 @@ example_item:
         #   unbreakable, durability, item_flags, enchantments, stored_enchants,
         #   rgb, potion_color, base_potion, potion_effects, banner_meta,
         #   trim_material, trim_pattern, skull_owner
-        # material is required EXCEPT in exception.items.* — there it may be omitted,
+        # material may be omitted only in exception.items.*,
         # but at least one other identifying field (display_name, lore, custom_model_data,
         # enchantments, item_model, ...) must be set.
         # External plugin prefixes (set via material:):
@@ -66,14 +66,12 @@ example_item:
         #   oraxen-<id>          - Oraxen
         #   nexo-<id>            - Nexo
         #   mmoitems-<TYPE>:<ID> - MMOItems
-        # External-plugin descriptors only match when that plugin is installed; otherwise
+        # External-plugin descriptors only match when that plugin is installed. Otherwise
         # the descriptor logs a warning at load time and never matches at runtime.
 
 # ========================= POTIONS =========================
 # Format: <POTION_TYPE>_POTION
 # Use the Minecraft potion type name (NOT the effect name).
-# Applies to ALL variants: normal, splash, and lingering potions.
-#
 # One entry covers ALL variants (normal, splash, lingering, long, strong).
 #
 # Available potion names:
@@ -98,7 +96,7 @@ STRENGTH_POTION:
   limit: # global > player
     in_inventory: 3 # how many potions could be in inventory (normal + splash + lingering combined)
     sources:
-      per_player: -1 # not used for BREWING/TREASURE/MOB_DROPS/BARTERING
+      per_player: -1 # not used for BREWING/BARTERING
       global: 10 # max 10 on the whole server
   cooldown:
     time: 5 # in seconds
@@ -115,7 +113,7 @@ STRENGTH_POTION:
 # ======================== ENCHANTMENTS ========================
 # Format: <ENCHANTMENT_NAME>_ENCHANT
 # Use the Minecraft enchantment key name.
-# This restricts enchanted books with this enchantment.
+# This restricts enchanted books and gear with this enchantment.
 #
 # Common enchantment names:
 #   SHARPNESS_ENCHANT, SMITE_ENCHANT, PROTECTION_ENCHANT,
@@ -143,7 +141,7 @@ example_block:
     time: 10 # in seconds
     trigger:
       - BLOCK_PLACE # place block in world
-      - INTERACT # player interact with these block (e.g. crafting table, furnace, anvil, enchanting table, brewing stand, smithing table, cartography table, stonecutter, loom, grindstone)
+      - INTERACT # right-click with the block in hand
   limit: # global > player
     in_inventory: 64 # how many items could be in inventory
   blacklist_sources:

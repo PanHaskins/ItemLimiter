@@ -9,7 +9,7 @@ The item name tells the plugin what type it is:
 | Ending | Type | Example |
 |--------|------|---------|
 | *(nothing)* | Regular item or block | `ENDER_PEARL`, `GOLDEN_APPLE`, `TNT` |
-| `_POTION` | Potion effect | `STRENGTH_POTION`, `SPEED_POTION` |
+| `_POTION` | Potion effect | `STRENGTH_POTION`, `SWIFTNESS_POTION` |
 | `_ENCHANT` | Enchantment | `SHARPNESS_ENCHANT`, `MENDING_ENCHANT` |
 
 Regular items use [Bukkit Material](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/Material.html) names.
@@ -34,7 +34,7 @@ ITEM_NAME:
   blacklist_sources:            # Where the item CANNOT come from
     - SOURCE_NAME
   worlds:
-    blacklist: <true/false>     # true = block in listed worlds; false = allow ONLY in listed worlds
+    blacklist: <true/false>     # true = rule is off in the listed worlds, false = rule works ONLY there
     list:
       - "world_name"
   exception:                    # bypass the rule by permission or item match
@@ -45,7 +45,7 @@ ITEM_NAME:
         # ...other descriptor fields
 ```
 
-**All sections are optional.** Only add what you need. If you skip a limit, it defaults to no limit (`-1`).
+**All sections are optional.** Only add what you need. Without `in_inventory` there is no inventory limit. Without `sources` a blacklisted source is blocked completely.
 
 ---
 
@@ -57,8 +57,9 @@ Sets the max number of this item a player can have in their inventory. The plugi
 - A player picks up an item
 - A player clicks in their inventory
 - A player joins the server
+- A player closes an inventory
 
-If a player has too many, the extra items are removed and the player gets a message.
+If a player has too many, the extra items go back into the chest that was just closed, or drop on the ground, and the player gets a message.
 
 ```yaml
 GOLDEN_APPLE:
@@ -68,27 +69,39 @@ GOLDEN_APPLE:
 
 ### `sources.per_player`
 
-Sets how many times one player can get this item. This is saved in the database. Use `-1` or leave it out for no limit.
+Sets how many times one player can get this item from the sources in `blacklist_sources`. This is saved in the database.
+
+> **`sources` limits only count for blacklisted sources.** They are an allowance: `blacklist_sources` blocks a source, and `per_player` / `global` say how many times it still works. Without `blacklist_sources` they do nothing.
+
+| `limit.sources` | What happens with a blacklisted source |
+|---|---|
+| not set at all | always blocked |
+| `per_player: 0` or `global: 0` | always blocked |
+| a positive number | works until the number is used up |
+| only `-1` values | no limit |
 
 > **Important:** `per_player` doesn't work for all sources. See the [Sources table](Sources-and-Triggers#regular-item-sources) for which sources support it.
 
 ### `sources.global`
 
-Sets how many times this item can be gotten by ALL players on the server. Works for all sources. If you set both `per_player` and `global`, the **lower number** wins.
+Sets how many times this item can be gotten by ALL players on the server. Works for all blacklisted sources. If you set both `per_player` and `global`, the **lower number** wins.
 
 ```yaml
 NETHERITE_INGOT:
   limit:
     sources:
-      per_player: 2    # Each player can get max 2
-      global: 10        # The whole server can only get 10
+      per_player: 2    # Each player can craft max 2
+      global: 10        # The whole server can only craft 10
+  blacklist_sources:
+    - CRAFTING
 ```
 
 **How it works:** When a player tries to get an item:
-1. Is the source blocked? -> Stop (checked first)
-2. Did the player reach their `per_player` limit? -> Stop
-3. Did the server reach the `global` limit? -> Stop
-4. If none of these -> Allow it and add 1 to both counters
+1. Is the source in `blacklist_sources`? If not -> Allow it, nothing is counted
+2. Is there no allowance (`limit.sources` missing or `0`)? -> Stop
+3. Did the player reach their `per_player` limit? -> Stop
+4. Did the server reach the `global` limit? -> Stop
+5. If none of these -> Allow it and add 1 to both counters. A shift-click adds 1 for every craft it makes
 
 ---
 
@@ -153,7 +166,7 @@ DIAMOND_SWORD:
     - TREASURE          # Can't find in loot chests
 ```
 
-When a source is blocked, the action is stopped and the player gets a message.
+When a source is blocked, the action is stopped and the player gets a message. Add `limit.sources` to allow a certain number of times instead, see [Limits](#sourcesper_player).
 
 > See [Sources & Triggers](Sources-and-Triggers) for all 13 sources.
 
@@ -166,15 +179,15 @@ You can make rules work only in some worlds:
 ```yaml
 ELYTRA:
   worlds:
-    blacklist: true       # Block in these worlds
+    blacklist: true       # Rule is off in these worlds
     list:
       - "world_the_end"
 ```
 
-- `blacklist: true` — rules work everywhere **except** the listed worlds
-- `blacklist: false` — rules work **only in** the listed worlds (whitelist mode)
+- `blacklist: true`: rules work everywhere **except** the listed worlds
+- `blacklist: false`: rules work **only in** the listed worlds (whitelist mode)
 
-If you skip `worlds`, the rules work in all worlds.
+If you skip `worlds`, the rules work in all worlds. This covers the whole rule, including `max_level` and `max_duration`.
 
 ---
 
@@ -213,15 +226,15 @@ MACE:
     trigger:
       - DAMAGE
   blacklist_sources:
-    - CRAFTING                # Can't craft it — must find it
+    - CRAFTING
     - TRADING
 ```
 
-This makes a rare weapon: only 5 on the server, 1 per player, can't be crafted, and has a 15-second hit cooldown.
+This makes a rare weapon: crafting and trading give only 5 on the server and 1 per player, and it has a 15-second hit cooldown. Leave out `sources` to forbid crafting and trading completely.
 
 ## Default Examples
 
-These are the items that come with the plugin:
+Some of the items that come with the plugin:
 
 ```yaml
 MACE:

@@ -6,11 +6,13 @@ import me.panhaskins.itemLimiter.ItemLimiter;
 import me.panhaskins.itemLimiter.cooldown.CooldownPacketListener;
 import me.panhaskins.itemLimiter.model.*;
 import me.panhaskins.itemLimiter.utils.ConfigManager;
+import me.panhaskins.itemLimiter.utils.ItemUtils;
 import me.panhaskins.itemLimiter.utils.SchedulerUtil;
 import me.panhaskins.itemLimiter.utils.item.ItemBuilder;
 import me.panhaskins.itemLimiter.utils.item.ItemDescriptor;
 import me.panhaskins.itemLimiter.utils.item.ItemMaterialRegistry;
 import org.bukkit.Bukkit;
+import org.bukkit.Keyed;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.ConfigurationSection;
@@ -66,18 +68,16 @@ public class ConfigItems {
 
             String upper = key.toUpperCase(Locale.ROOT);
             if (upper.endsWith("_ENCHANT") && section.contains("max_level")) {
-                int max = section.getInt("max_level", 0);
-                enchants.put(upper, new EnchantRestriction(upper, max));
+                enchants.put(upper, new EnchantRestriction(upper, readMaxLevel(section)));
             }
             if (upper.endsWith("_POTION") && (section.contains("max_level") || section.contains("max_duration"))) {
-                int max = section.getInt("max_level", 0);
                 int maxDuration = section.getInt("max_duration", 0);
-                potions.put(upper, new PotionRestriction(upper, max, maxDuration));
+                potions.put(upper, new PotionRestriction(upper, readMaxLevel(section), maxDuration));
             }
 
             ItemRule rule = parseItem(key, section);
             if (rule != null) {
-                items.put(upper, rule);
+                items.put(rule.key(), rule);
             }
         }
 
@@ -119,7 +119,7 @@ public class ConfigItems {
             for (PotionEffect effect : type.getPotionEffects()) {
                 String key = effect.getType().getKey().getKey().toUpperCase(Locale.ROOT) + "_POTION";
                 PotionRestriction res = potions.get(key);
-                if (res == null) {
+                if (res == null && !isCompound(type)) {
                     res = potions.get(type.name() + "_POTION");
                 }
                 if (res != null) {
@@ -127,12 +127,11 @@ public class ConfigItems {
                 }
             }
         }
-        var effectRegistry = RegistryAccess.registryAccess().getRegistry(RegistryKey.MOB_EFFECT);
         for (Map.Entry<String, PotionRestriction> entry : potions.entrySet()) {
             String key = entry.getKey();
             if (!key.endsWith("_POTION")) continue;
             String effectName = key.substring(0, key.length() - "_POTION".length()).toLowerCase(Locale.ROOT);
-            PotionEffectType type = effectRegistry.get(NamespacedKey.minecraft(effectName));
+            PotionEffectType type = lookup(RegistryKey.MOB_EFFECT, effectName);
             if (type != null) {
                 map.putIfAbsent(type, entry.getValue());
             }
@@ -147,7 +146,11 @@ public class ConfigItems {
     public Optional<ItemRule> getItem(ItemStack stack) {
         if (stack == null) return Optional.empty();
 
-        ItemMeta stackMeta = stack.hasItemMeta() ? stack.getItemMeta() : null;
+        // Reading the meta copies all of it, even hasItemMeta() does
+        ItemMeta stackMeta = switch (stack.getType()) {
+            case ENCHANTED_BOOK, POTION, SPLASH_POTION, LINGERING_POTION, TIPPED_ARROW -> stack.getItemMeta();
+            default -> null;
+        };
 
         if (stackMeta instanceof EnchantmentStorageMeta book) {
             for (Enchantment enchant : book.getStoredEnchants().keySet()) {
@@ -161,7 +164,7 @@ public class ConfigItems {
             PotionType base = meta.getBasePotionType();
             if (base != null) {
                 List<PotionEffect> effects = base.getPotionEffects();
-                if (!effects.isEmpty()) {
+                if (!effects.isEmpty() && !isCompound(base)) {
                     String effectKey = effects.getFirst().getType().getKey().getKey().toUpperCase(Locale.ROOT) + "_POTION";
                     Optional<ItemRule> rule = getItem(effectKey);
                     if (rule.isPresent()) return rule;
@@ -180,6 +183,37 @@ public class ConfigItems {
         return getItem(stack.getType().name());
     }
 
+    /** A book follows the rule of every enchant on it, anything else has one rule at most. */
+    public List<ItemRule> getRules(ItemStack stack) {
+        if (stack.getType() == Material.ENCHANTED_BOOK) {
+            List<ItemRule> rules = ItemUtils.getEnchants(stack).keySet().stream()
+                    .map(enchant -> getItem(enchant.getKey().getKey() + "_ENCHANT"))
+                    .flatMap(Optional::stream)
+                    .toList();
+            if (!rules.isEmpty()) return rules;
+        }
+        return getItem(stack).map(List::of).orElse(List.of());
+    }
+
+    public List<ItemRule> getInventoryRules(ItemStack stack, Player player) {
+        List<ItemRule> rules = getRules(stack);
+        return rules.isEmpty() ? rules : rules.stream()
+                .filter(rule -> rule.limit().inInventory() >= 0 && !rule.isBypassed(player.getWorld(), player, stack))
+                .toList();
+    }
+
+    public boolean isRestricted(Sources source) {
+        return itemCache.values().stream().anyMatch(rule -> rule.isSourceBlocked(source));
+    }
+
+    public boolean hasCooldowns() {
+        return itemCache.values().stream().anyMatch(rule -> rule.cooldown().seconds() > 0);
+    }
+
+    public boolean hasPotionLimits() {
+        return !potionCache.isEmpty();
+    }
+
     public Optional<EnchantRestriction> getEnchantRestriction(String enchantKey) {
         return Optional.ofNullable(enchantCache.get(enchantKey.toUpperCase(Locale.ROOT)));
     }
@@ -192,25 +226,45 @@ public class ConfigItems {
         return Optional.ofNullable(potionByTypeCache.get(type));
     }
 
+    public Optional<PotionRestriction> getCompoundPotionRestriction(ItemStack stack) {
+        if (stack == null || !(stack.getItemMeta() instanceof PotionMeta meta)) return Optional.empty();
+        PotionType base = meta.getBasePotionType();
+        if (base == null || !isCompound(base)) return Optional.empty();
+        return getItem(stack).flatMap(rule -> getPotionRestriction(rule.key()));
+    }
+
+    private static boolean isCompound(PotionType type) {
+        return type.getPotionEffects().size() > 1;
+    }
+
+    private static int readMaxLevel(ConfigurationSection section) {
+        int max = section.getInt("max_level", -1);
+        return max < 0 ? Integer.MAX_VALUE : max;
+    }
+
+    private int readLimit(ConfigurationSection section, String key) {
+        if (section.isSet(key) && !section.isInt(key)) {
+            plugin.getLogger().warning(section.getCurrentPath() + "." + key + " is not a whole number and is ignored");
+        }
+        return section.getInt(key, -1);
+    }
+
     private ItemRule parseItem(String name, ConfigurationSection section) {
         ConfigurationSection limitSection = section.getConfigurationSection("limit");
-        int inInv = 0;
+        int inInv = -1;
         int perPlayer = -1;
         int global = -1;
+        boolean hasAllowance = false;
         if (limitSection != null) {
-            if (limitSection.isSet("in_inventory")) {
-                inInv = limitSection.getInt("in_inventory");
-            }
+            inInv = readLimit(limitSection, "in_inventory");
             ConfigurationSection sourcesSection = limitSection.getConfigurationSection("sources");
             if (sourcesSection != null) {
-                if (sourcesSection.isSet("per_player")) {
-                    perPlayer = sourcesSection.getInt("per_player");
-                }
-                if (sourcesSection.isSet("global")) {
-                    global = sourcesSection.getInt("global");
-                }
+                perPlayer = readLimit(sourcesSection, "per_player");
+                global = readLimit(sourcesSection, "global");
+                hasAllowance = sourcesSection.isInt("per_player") || sourcesSection.isInt("global");
             }
         }
+        if (!hasAllowance) global = 0;
         ItemRule.Limits limits = new ItemRule.Limits(inInv, perPlayer, global);
 
         ConfigurationSection cooldownSection = section.getConfigurationSection("cooldown");
@@ -218,20 +272,22 @@ public class ConfigItems {
         EnumSet<Trigger> triggers = EnumSet.noneOf(Trigger.class);
         if (cooldownSection != null) {
             cooldownTime = cooldownSection.getInt("time", 0);
-            for (String triggerName : cooldownSection.getStringList("trigger")) {
+            for (String triggerName : readStringOrList(cooldownSection, "trigger")) {
                 try {
                     triggers.add(Trigger.valueOf(triggerName.toUpperCase(Locale.ROOT)));
-                } catch (IllegalArgumentException ignored) {
+                } catch (IllegalArgumentException e) {
+                    plugin.getLogger().warning("Unknown cooldown trigger: " + triggerName + " for item " + name);
                 }
             }
         }
         ItemRule.Cooldown cooldown = new ItemRule.Cooldown(cooldownTime, triggers);
 
         EnumSet<Sources> blacklist = EnumSet.noneOf(Sources.class);
-        for (String sourceName : section.getStringList("blacklist_sources")) {
+        for (String sourceName : readStringOrList(section, "blacklist_sources")) {
             try {
                 blacklist.add(Sources.valueOf(sourceName.toUpperCase(Locale.ROOT)));
-            } catch (IllegalArgumentException ignored) {
+            } catch (IllegalArgumentException e) {
+                plugin.getLogger().warning("Unknown source: " + sourceName + " for item " + name);
             }
         }
 
@@ -255,12 +311,12 @@ public class ConfigItems {
         PotionType potion = null;
         String upper = name.toUpperCase(Locale.ROOT);
 
-        if (material == null) {
+        if (material != null) {
+            upper = material.name();
+        } else {
             if (upper.endsWith("_ENCHANT")) {
                 String prefix = upper.substring(0, upper.length() - 8).toLowerCase(Locale.ROOT);
-                enchant = RegistryAccess.registryAccess()
-                        .getRegistry(RegistryKey.ENCHANTMENT)
-                        .get(NamespacedKey.minecraft(prefix));
+                enchant = lookup(RegistryKey.ENCHANTMENT, prefix);
                 material = Material.ENCHANTED_BOOK;
                 if (enchant == null) {
                     plugin.getLogger().warning("Unknown enchantment: " + prefix + " for item " + name);
@@ -270,10 +326,7 @@ public class ConfigItems {
                 try {
                     potion = PotionType.valueOf(prefix);
                 } catch (IllegalArgumentException ex) {
-                    boolean knownEffect = RegistryAccess.registryAccess()
-                            .getRegistry(RegistryKey.MOB_EFFECT)
-                            .get(NamespacedKey.minecraft(prefix.toLowerCase(Locale.ROOT))) != null;
-                    if (!knownEffect) {
+                    if (lookup(RegistryKey.MOB_EFFECT, prefix.toLowerCase(Locale.ROOT)) == null) {
                         plugin.getLogger().warning("Unknown potion type: " + prefix + " for item " + name);
                     }
                 }
@@ -284,6 +337,11 @@ public class ConfigItems {
             }
         }
         return new ItemRule(upper, material, enchant, potion, limits, cooldown, blacklist, worlds, exception);
+    }
+
+    private static <T extends Keyed> T lookup(RegistryKey<T> registry, String name) {
+        NamespacedKey key = NamespacedKey.fromString(name);
+        return key == null ? null : RegistryAccess.registryAccess().getRegistry(registry).get(key);
     }
 
     private ItemRule.Exception parseException(ConfigurationSection section) {

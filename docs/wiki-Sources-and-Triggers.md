@@ -13,7 +13,7 @@ Sources are the ways a player can get an item. You can block sources with `black
 | Source | What it covers | `per_player` | `global` |
 |--------|---------------|:---:|:---:|
 | `CRAFTING` | Crafting Table (Crafter = global only) | ✅ | ✅ |
-| `FURNACE` | Furnace, Blast Furnace, Smoker | ✅ | ✅ |
+| `FURNACE` | Furnace, Blast Furnace, Smoker (hopper = global only) | ✅ | ✅ |
 | `SMITHING` | Smithing Table | ✅ | ✅ |
 | `ENCHANTING` | Enchanting Table | ✅ | ✅ |
 | `TRADING` | Villager and Wandering Trader | ✅ | ✅ |
@@ -26,19 +26,19 @@ Sources are the ways a player can get an item. You can block sources with `black
 | `BREWING` | Brewing Stand | ❌ | ✅ |
 | `BARTERING` | Piglin bartering | ❌ | ✅ |
 
-> **Note:** `BREWING` and `BARTERING` can't reliably identify a player. Use `global` for these sources.
+> **Note:** `BREWING` and `BARTERING` can't reliably identify a player. Use `global` for these sources. The same goes for a Crafter, a dispenser with shears, a hopper that opens a loot chest and a mob that no player killed. With only `per_player` set, a source without a player is blocked.
 
 ### Brewing Behavior
 
 Brewing restrictions use the brewing stand's world for world checks. Limits are global only.
 
-- **All slots blocked** — bottles stay in the stand. The ingredient drops next to the brewing stand.
-- **Some slots blocked** — allowed potions brew normally. Blocked slots keep their original bottles (e.g., water bottles stay as water bottles). The ingredient is consumed as part of the brew.
-- **Automated brewing** (hopper-fed ingredient) — works the same way. Global limits and source blacklists apply.
+- **All slots blocked**: bottles stay in the stand. The ingredient drops next to the brewing stand.
+- **Some slots blocked**: allowed potions brew normally. Blocked slots keep their original bottles (e.g., water bottles stay as water bottles). The ingredient is consumed as part of the brew.
+- **Automated brewing** (hopper-fed ingredient): works the same way. Global limits and source blacklists apply.
 
 ### Enchantment Sources
 
-Enchantments (`_ENCHANT` items) can only use these sources:
+Enchantments (`_ENCHANT` items) can only use these sources. The rules apply to enchanted books and gear, see [Enchantments & Potions](Enchantments-and-Potions#enchantment-sources).
 
 | Source | What it means |
 |--------|--------------|
@@ -48,6 +48,7 @@ Enchantments (`_ENCHANT` items) can only use these sources:
 | `TRADING` | Enchanted items from villagers |
 | `FISHING` | Enchanted items from fishing |
 | `MOB_DROPS` | Enchanted items dropped by mobs |
+| `BARTERING` | Enchanted items from Piglin bartering |
 
 ### Potion Sources
 
@@ -84,9 +85,11 @@ Triggers are actions that start a cooldown. You set them in `cooldown.trigger`.
 3. If the player is on cooldown -> the action is **stopped** and the player gets a message
 4. If NOT on cooldown -> the action works and the cooldown timer starts
 
+A bow or crossbow with `THROW` can't be drawn during its cooldown, so no arrow is lost.
+
 ### Multiple Triggers
 
-An item can have more than one trigger. The cooldown starts on the **first action** and blocks **all triggers** until it ends:
+An item can have more than one trigger. One click that causes several triggers at once, such as `INTERACT` and `BLOCK_PLACE`, counts as one action. The cooldown starts on the **first action** and blocks **all triggers** until it ends:
 
 ```yaml
 DIAMOND_AXE:
@@ -102,7 +105,7 @@ After hitting a mob with this axe, the player can't hit, break, or interact with
 
 ---
 
-## Sources vs. Triggers — What's the Difference?
+## Sources vs. Triggers: What's the Difference?
 
 These are two different things:
 
@@ -124,4 +127,4 @@ ENDER_PEARL:
       - THROW
 ```
 
-This blocks getting Ender Pearls from trading and bartering, AND adds a 60-second cooldown when throwing them. The two systems work on their own.
+This blocks getting Ender Pearls from trading and bartering, AND adds a 60-second cooldown when throwing them. The two systems work independently.

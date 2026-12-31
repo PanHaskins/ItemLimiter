@@ -2,6 +2,8 @@ package me.panhaskins.itemLimiter.utils;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
+import net.kyori.adventure.text.minimessage.tag.standard.StandardTags;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
@@ -14,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Matcher;
 
 /**
  * Translates mixed-format text into Adventure {@link Component Components}.
@@ -71,6 +74,10 @@ import java.util.Objects;
 public final class Messager {
 
     private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
+    /** Tags a player could abuse through a placeholder such as a nickname. */
+    private static final MiniMessage INTERACTIVE = MiniMessage.builder().tags(TagResolver.resolver(
+            StandardTags.clickEvent(), StandardTags.hoverEvent(), StandardTags.insertion(),
+            StandardTags.selector(), StandardTags.nbt(), StandardTags.score())).build();
     private static final boolean PLACEHOLDER_API =
             Bukkit.getServer() != null && Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI");
 
@@ -223,9 +230,9 @@ public final class Messager {
     }
 
     private static String applyPlaceholders(String input, OfflinePlayer viewer) {
-        return viewer != null && PLACEHOLDER_API
-                ? PlaceholderAPI.setPlaceholders(viewer, input)
-                : input;
+        if (viewer == null || !PLACEHOLDER_API) return input;
+        return PlaceholderAPI.getPlaceholderPattern().matcher(input).replaceAll(match -> Matcher.quoteReplacement(
+                INTERACTIVE.escapeTags(PlaceholderAPI.setPlaceholders(viewer, match.group()))));
     }
 
     private static String translateFormats(String input) {

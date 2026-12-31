@@ -2,7 +2,9 @@
 
 Reference for every field accepted by an item descriptor. Used inside `exception.items.*` (and any future item-descriptor section).
 
-The format is **DeluxeMenus-compatible**: most field names match the same plugin.
+The format is **DeluxeMenus-compatible**: most field names are the same as in that plugin.
+
+If a field has a wrong value, such as an unknown enchantment, the whole descriptor is ignored and the console says why.
 
 A descriptor matches an item when **every field you set** is satisfied. Fields you omit are ignored, the candidate item may have anything in them.
 
@@ -33,7 +35,7 @@ MyItem:
 | [`item_name`](#item_name) | string | Exact item-name component (1.20.5+). |
 | [`lore`](#lore) | string list | Lines that must appear in the item's lore. |
 | [`custom_model_data`](#custom_model_data) / `model_data` | int | Exact custom model data value. |
-| [`item_model`](#item_model) | namespaced key | Exact `item_model` component (1.21.4+). |
+| [`item_model`](#item_model) | namespaced key | Exact `item_model` component (1.21.2+). |
 | [`unbreakable`](#unbreakable) | bool | Must match the item's unbreakable flag. |
 | [`durability`](#durability) | int | Exact damage value. |
 | [`item_flags`](#item_flags) | string list | All listed `ItemFlag`s must be set. |
@@ -110,7 +112,7 @@ custom_model_data: 1001
 
 ## `item_model`
 
-Exact match against the item-model component (1.21.4+). Use a namespaced key.
+Exact match against the item-model component (1.21.2+). Use a namespaced key.
 
 ```yaml
 item_model: "mypack:hero_blade"
@@ -162,7 +164,7 @@ stored_enchants:
 
 ## `rgb`
 
-Exact RGB colour for leather armor (`R,G,B`, each 0–255).
+Exact RGB colour for leather armor (`R,G,B`, each 0-255).
 
 ```yaml
 rgb: "255,128,0"
@@ -186,7 +188,7 @@ base_potion: "STRENGTH"
 
 ## `potion_effects`
 
-Custom potion effects added to the bottle. Format: `effect;duration;amplifier` (duration in ticks, amplifier 0 = level I). All listed effects must be present; duration and amplifier are minimums.
+Custom potion effects added to the bottle. Format: `effect;duration;amplifier` (duration in ticks, amplifier 0 = level I). All listed effects must be present. Duration and amplifier are minimums.
 
 ```yaml
 potion_effects:

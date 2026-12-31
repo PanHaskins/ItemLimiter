@@ -51,7 +51,7 @@ loot:
 
 ---
 
-## config.yml — Source Notifications
+## config.yml: Source Notifications
 
 The `notification.sources` section shows messages when players get items. You can set messages for specific remaining counts:
 
@@ -61,14 +61,14 @@ notification:
     "10": "<yellow>%left_sources% items left for %item%."
     "5": "<yellow>%left_sources% items left for %item%."
     "1": "<yellow>%left_sources% item left for %item%."
-    always: "<gray><hover:show_text:'X: %x% Y: %y% Z: %z%'>%player%</hover> get %item% from %source_name%."
+    always: "<gray><hover:show_text:'X: %x% Y: %y% Z: %z%'>%player%</hover> got %item% from %source_name%."
 ```
 
 **How it works:**
-- `"10"` — shown when 10 items are left
-- `"5"` — shown when 5 are left
-- `"1"` — shown when only 1 is left (last warning)
-- `always` — shown **every time** a player gets the item (good for logging)
+- `"10"`: shown when 10 items are left
+- `"5"`: shown when 5 are left
+- `"1"`: shown when only 1 is left (last warning)
+- `always`: shown **every time** a player gets the item (good for logging)
 
 These also work with MiniMessage features like `<hover:show_text:'...'>` for hover text.
 

@@ -15,14 +15,14 @@ placeholders:
 #   %player%       - Player name or unknown_player (see above) when no player is known
 #   %item%         - Item key from items.yml
 #   %source_name%  - Localized source name (see sources section below)
-#   %left_sources% - Remaining allowed acquisitions (∞ if no global limit)
+#   %left_sources% - Remaining allowed acquisitions (∞ without a limit)
 #   %x%, %y%, %z%  - Coordinates of the player or block source
 notification:
   sources:
     "10": "<yellow>%left_sources% items left for %item%."
     "5": "<yellow>%left_sources% items left for %item%."
     "1": "<yellow>%left_sources% item left for %item%."
-    always: "<gray><hover:show_text:'X: %x% Y: %y% Z: %z%'>%player%</hover> get %item% from %source_name%."
+    always: "<gray><hover:show_text:'X: %x% Y: %y% Z: %z%'>%player%</hover> got %item% from %source_name%."
 
 sources:
   crafting: "Crafting"

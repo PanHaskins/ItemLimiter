@@ -62,7 +62,7 @@ public class PotionEffectListener implements Listener {
                 : null;
 
         boolean bypass = plugin.getItems().getItem(restriction.name())
-                .map(rule -> rule.exception().appliesTo(player, source))
+                .map(rule -> rule.isBypassed(player.getWorld(), player, source))
                 .orElse(false);
         if (bypass) return;
 

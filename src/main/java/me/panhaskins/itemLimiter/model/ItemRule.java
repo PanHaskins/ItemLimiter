@@ -2,6 +2,7 @@ package me.panhaskins.itemLimiter.model;
 
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -10,6 +11,7 @@ import java.util.Set;
 import me.panhaskins.itemLimiter.utils.item.ItemBuilder;
 import me.panhaskins.itemLimiter.utils.item.ItemDescriptor;
 import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -72,7 +74,7 @@ public record ItemRule(
             // so admins can put cheap descriptors first for faster short-circuit at match time.
             items = items.isEmpty()
                     ? Map.of()
-                    : Collections.unmodifiableMap(new java.util.LinkedHashMap<>(items));
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(items));
         }
 
         public boolean isEmpty() { return permissions.isEmpty() && items.isEmpty(); }
@@ -95,6 +97,10 @@ public record ItemRule(
             }
             return false;
         }
+    }
+
+    public boolean isBypassed(World world, Player player, ItemStack stack) {
+        return (world != null && !worlds.appliesIn(world.getName())) || exception.appliesTo(player, stack);
     }
 
     public boolean isSourceBlocked(Sources source) {

@@ -5,6 +5,7 @@ import com.github.retrooper.packetevents.event.PacketListenerAbstract;
 import com.github.retrooper.packetevents.event.PacketListenerCommon;
 import com.github.retrooper.packetevents.event.PacketListenerPriority;
 import com.github.retrooper.packetevents.event.PacketSendEvent;
+import com.github.retrooper.packetevents.manager.server.ServerVersion;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.resources.ResourceLocation;
@@ -18,6 +19,7 @@ import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.UseCooldown;
 import me.panhaskins.itemLimiter.ItemLimiter;
 import me.panhaskins.itemLimiter.model.ItemRule;
+import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Registry;
@@ -53,6 +55,8 @@ public final class CooldownPacketListener {
      */
     private static final float EXCEPTION_TAG_SECONDS = Float.MIN_VALUE;
     private static final long NANOS_PER_TICK = 50_000_000L;
+    private static final boolean HAS_COOLDOWN_GROUPS = PacketEvents.getAPI().getServerManager().getVersion()
+            .isNewerThanOrEquals(ServerVersion.V_1_21_2);
 
     private final ItemLimiter plugin;
     private final PacketListenerCommon outgoingHandle;
@@ -96,7 +100,8 @@ public final class CooldownPacketListener {
     }
 
     private static boolean isTaggable(ItemRule rule) {
-        return rule.cooldown().seconds() > 0
+        return HAS_COOLDOWN_GROUPS
+                && rule.cooldown().seconds() > 0
                 && !rule.cooldown().triggers().isEmpty()
                 && !rule.exception().isEmpty();
     }
@@ -138,7 +143,7 @@ public final class CooldownPacketListener {
             return;
         }
 
-        if (!hasTaggableRules) return;
+        if (!hasTaggableRules || player.getGameMode() == GameMode.CREATIVE) return;
 
         boolean changed = switch (event.getPacketType()) {
             case PacketType.Play.Server.SET_SLOT -> {
@@ -242,10 +247,7 @@ public final class CooldownPacketListener {
         if (cached == null) return packetStack;
 
         org.bukkit.inventory.ItemStack tagged = bukkitStack.clone();
-        tagged.setData(
-                DataComponentTypes.USE_COOLDOWN,
-                UseCooldown.useCooldown(EXCEPTION_TAG_SECONDS).cooldownGroup(cached.exceptionGroupKey())
-        );
+        CooldownTag.apply(tagged, cached.exceptionGroupKey());
         return SpigotConversionUtil.fromBukkitItemStack(tagged);
     }
 
@@ -269,6 +271,16 @@ public final class CooldownPacketListener {
             out.append(ok ? c : '_');
         }
         return out.toString();
+    }
+
+    /** Own class because 1.21 and 1.21.1 don't have these types and could not load the listener. */
+    private static final class CooldownTag {
+        static void apply(org.bukkit.inventory.ItemStack stack, NamespacedKey group) {
+            stack.setData(
+                    DataComponentTypes.USE_COOLDOWN,
+                    UseCooldown.useCooldown(EXCEPTION_TAG_SECONDS).cooldownGroup(group)
+            );
+        }
     }
 
     private record CachedRule(ItemRule rule, NamespacedKey exceptionGroupKey) {

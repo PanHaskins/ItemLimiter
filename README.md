@@ -76,3 +76,7 @@ Full configuration reference lives on the **[Wiki](https://github.com/PanHaskins
 - [Exceptions](https://github.com/PanHaskins/ItemLimiter/wiki/Exceptions) → per-rule bypass via permission or item descriptor
 - [Database Setup](https://github.com/PanHaskins/ItemLimiter/wiki/Database-Setup) → MySQL / SQLite
 - [Messages](https://github.com/PanHaskins/ItemLimiter/wiki/Messages) → MiniMessage, placeholders, notifications
+
+## Fabric version
+
+Looking for Fabric? Check out [tame-t/ItemLimiter](https://github.com/tame-t/ItemLimiter), a fork rewritten as a Fabric mod.

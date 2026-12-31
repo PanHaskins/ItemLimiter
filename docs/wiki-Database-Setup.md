@@ -28,7 +28,7 @@ database:
     host: "localhost:3306"
     username: "your_username"
     password: "your_password"
-    database: "itemlimiter"
+    database: "item_limiter"
 ```
 
 Note: `host` and `port` go together in one string (e.g., `"localhost:3306"`).
@@ -41,19 +41,19 @@ The `usage_stats` table saves:
 
 | Column | What it stores |
 |--------|---------------|
-| `uuid` | Player UUID |
-| `category` | Type: item, enchant, or potion |
+| `uuid` | Player UUID, all zeros for the `global` count |
+| `category` | Always `item` |
 | `target` | Item name from `items.yml` |
-| `action` | The source or trigger |
-| `count` | How many times |
-| `last_used` | When it was last used |
+| `action` | Always `sources` |
+| `count` | How many times the item was gotten |
+| `last_used` | When the count last changed |
 
 This data is used for `limit.sources.per_player` and `limit.sources.global`.
 
 ## Good to Know
 
-- The database is created on first start — you don't need to make it yourself
-- A database is **always** running — SQLite is used by default
+- The SQLite file is created on first start. A MySQL database has to exist already, the plugin only creates its table
+- Servers that share one MySQL database add their counts together. Each server reads the counts when it starts, so a `global` limit is not exact across servers that run at the same time
 - If you switch from SQLite to MySQL, your old data is **not** moved
-- Database work runs in the background — it does not slow down the server
+- Database work runs in the background and does not slow down the server
 - **Backups:** For SQLite, copy `plugins/ItemLimiter/database.db`. For MySQL, use your MySQL backup tools

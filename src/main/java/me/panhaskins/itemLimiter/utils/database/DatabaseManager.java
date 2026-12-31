@@ -58,8 +58,8 @@ public class DatabaseManager {
             long timeoutMs = Duration.ofSeconds(10).toMillis();
 
             this.url = String.format(
-                    "jdbc:mysql://%s/%s?autoReconnect=true&connectTimeout=%d",
-                    host, database, timeoutMs
+                    "jdbc:mysql://%s/%s?autoReconnect=true&connectTimeout=%d&socketTimeout=%d",
+                    host, database, timeoutMs, 3 * timeoutMs
             );
         } else {
             ConfigurationSection sqlite = config.getConfigurationSection("sqlite");

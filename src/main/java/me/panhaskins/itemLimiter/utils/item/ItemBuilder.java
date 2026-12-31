@@ -10,7 +10,8 @@ import org.bukkit.Color;
 import org.bukkit.DyeColor;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
-import org.bukkit.Registry;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.Keyed;
 import org.bukkit.block.banner.Pattern;
 import org.bukkit.block.banner.PatternType;
 import org.bukkit.configuration.ConfigurationSection;
@@ -22,7 +23,6 @@ import org.bukkit.inventory.meta.BannerMeta;
 import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.inventory.meta.EnchantmentStorageMeta;
 import org.bukkit.inventory.meta.ItemMeta;
-import org.bukkit.inventory.meta.components.CustomModelDataComponent;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
 import org.bukkit.inventory.meta.PotionMeta;
 import org.bukkit.inventory.meta.SkullMeta;
@@ -34,6 +34,7 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.potion.PotionType;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,12 +51,14 @@ import java.util.logging.Logger;
  * <p>All parsing and registry resolution happens in {@link #parse}. The {@link #matches}
  * path does no string parsing, no MiniMessage translation, and no registry lookups.
  *
- * <p>Invalid descriptor fields fail closed: an unrecognised material/enchant/effect
- * is logged at parse time and the descriptor either becomes unbuildable or fails to match.
+ * <p>Invalid descriptor fields fail closed: a descriptor with an invalid field is logged
+ * at parse time and ignored.
  */
 public final class ItemBuilder {
 
     private static final PlainTextComponentSerializer PLAIN = PlainTextComponentSerializer.plainText();
+    private static final boolean HAS_ITEM_MODEL = Arrays.stream(ItemMeta.class.getMethods())
+            .anyMatch(method -> method.getName().equals("getItemModel"));
 
     private ItemBuilder() {}
 
@@ -86,6 +89,8 @@ public final class ItemBuilder {
                     + "' but the required plugin is not loaded, this descriptor will never match.");
         }
 
+        List<String> problems = new ArrayList<>();
+
         String displayRaw = firstString(section, "display_name", "name");
         Component displayComp = displayRaw == null ? null : Messager.translate(displayRaw);
         String displayPlain = displayComp == null ? null : PLAIN.serialize(displayComp);
@@ -97,7 +102,7 @@ public final class ItemBuilder {
         List<Component> lore = null;
         List<String> lorePlain = null;
         if (section.contains("lore")) {
-            List<String> rawLore = section.getStringList("lore");
+            List<String> rawLore = readStrings(section, "lore", problems);
             if (!rawLore.isEmpty()) {
                 lore = new ArrayList<>(rawLore.size());
                 lorePlain = new ArrayList<>(rawLore.size());
@@ -109,43 +114,48 @@ public final class ItemBuilder {
             }
         }
 
-        Integer customModel   = readInt(section, "custom_model_data", "model_data");
+        Integer customModel   = readInt(section, problems, "custom_model_data", "model_data");
         NamespacedKey itemModel = null;
         String itemModelRaw = section.getString("item_model");
         if (itemModelRaw != null) {
             itemModel = NamespacedKey.fromString(itemModelRaw);
-            if (itemModel == null && log != null) {
-                log.warning("Invalid item_model '" + itemModelRaw + "' at '" + section.getCurrentPath() + "'");
-            }
+            if (itemModel == null) problems.add("Invalid item_model '" + itemModelRaw + "'");
+            if (!HAS_ITEM_MODEL) problems.add("item_model needs Minecraft 1.21.2 or newer");
         }
 
         Boolean unbreakable   = section.contains("unbreakable") ? section.getBoolean("unbreakable") : null;
-        Integer durability    = readInt(section, "durability");
+        Integer durability    = readInt(section, problems, "durability");
 
-        Set<ItemFlag> flags = parseItemFlags(section.getStringList("item_flags"), log);
+        Set<ItemFlag> flags = parseItemFlags(readStrings(section, "item_flags", problems), problems);
 
-        Map<Enchantment, Integer> enchants       = parseEnchantList(section.getStringList("enchantments"), log);
-        Map<Enchantment, Integer> storedEnchants = parseEnchantList(section.getStringList("stored_enchants"), log);
+        Map<Enchantment, Integer> enchants       = parseEnchantList(readStrings(section, "enchantments", problems), problems);
+        Map<Enchantment, Integer> storedEnchants = parseEnchantList(readStrings(section, "stored_enchants", problems), problems);
 
-        Color rgb         = parseColor(section.getString("rgb"), "rgb", log);
-        Color potionColor = parseColor(section.getString("potion_color"), "potion_color", log);
+        Color rgb         = parseColor(section.getString("rgb"), "rgb", problems);
+        Color potionColor = parseColor(section.getString("potion_color"), "potion_color", problems);
 
         PotionType basePotion = null;
         String basePotionRaw = section.getString("base_potion");
         if (basePotionRaw != null) {
             try { basePotion = PotionType.valueOf(basePotionRaw.toUpperCase(Locale.ROOT)); }
             catch (IllegalArgumentException ex) {
-                if (log != null) log.warning("Unknown potion type '" + basePotionRaw + "'");
+                problems.add("Unknown potion type '" + basePotionRaw + "'");
             }
         }
 
-        List<PotionEffect> potionEffects = parsePotionEffects(section.getStringList("potion_effects"), log);
-        List<Pattern> bannerPatterns     = parseBannerPatterns(section.getStringList("banner_meta"), log);
+        List<PotionEffect> potionEffects = parsePotionEffects(readStrings(section, "potion_effects", problems), problems);
+        List<Pattern> bannerPatterns     = parseBannerPatterns(readStrings(section, "banner_meta", problems), problems);
 
-        TrimMaterial trimMaterial = resolveTrimMaterial(section.getString("trim_material"), log);
-        TrimPattern  trimPattern  = resolveTrimPattern(section.getString("trim_pattern"), log);
+        TrimMaterial trimMaterial = resolve(RegistryKey.TRIM_MATERIAL, "trim material", section.getString("trim_material"), problems);
+        TrimPattern  trimPattern  = resolve(RegistryKey.TRIM_PATTERN, "trim pattern", section.getString("trim_pattern"), problems);
 
         String skullOwner = section.getString("skull_owner");
+
+        if (!problems.isEmpty()) {
+            if (log != null) log.warning("Item descriptor at '" + section.getCurrentPath() + "' is ignored: "
+                    + String.join(", ", problems));
+            return null;
+        }
 
         ItemDescriptor descriptor = new ItemDescriptor(
                 material,
@@ -232,14 +242,30 @@ public final class ItemBuilder {
         return null;
     }
 
-    private static Integer readInt(ConfigurationSection section, String... keys) {
+    private static Integer readInt(ConfigurationSection section, List<String> problems, String... keys) {
         for (String k : keys) {
-            if (section.isSet(k)) return section.getInt(k);
+            if (!section.isSet(k)) continue;
+            if (!section.isInt(k)) problems.add(k + " is not a whole number");
+            return section.getInt(k);
         }
         return null;
     }
 
-    private static Set<ItemFlag> parseItemFlags(List<String> raw, Logger log) {
+    private static List<String> readStrings(ConfigurationSection section, String key, List<String> problems) {
+        if (section.isString(key)) return List.of(section.getString(key));
+        if (section.isSet(key) && !section.isList(key)) problems.add(key + " is not a list");
+        return section.getStringList(key);
+    }
+
+    private static <T extends Keyed> T resolve(RegistryKey<T> registry, String what, String name, List<String> problems) {
+        if (name == null || name.isBlank()) return null;
+        NamespacedKey key = NamespacedKey.fromString(name.trim().toLowerCase(Locale.ROOT));
+        T value = key == null ? null : RegistryAccess.registryAccess().getRegistry(registry).get(key);
+        if (value == null) problems.add("Unknown " + what + " '" + name + "'");
+        return value;
+    }
+
+    private static Set<ItemFlag> parseItemFlags(List<String> raw, List<String> problems) {
         if (raw.isEmpty()) return null;
         EnumSet<ItemFlag> set = EnumSet.noneOf(ItemFlag.class);
         for (String entry : raw) {
@@ -247,30 +273,25 @@ public final class ItemBuilder {
             if (name.isEmpty()) continue;
             try { set.add(ItemFlag.valueOf(name.toUpperCase(Locale.ROOT))); }
             catch (IllegalArgumentException ex) {
-                if (log != null) log.warning("Unknown ItemFlag: " + entry);
+                problems.add("Unknown ItemFlag '" + entry + "'");
             }
         }
         return set.isEmpty() ? null : set;
     }
 
-    private static Map<Enchantment, Integer> parseEnchantList(List<String> raw, Logger log) {
+    private static Map<Enchantment, Integer> parseEnchantList(List<String> raw, List<String> problems) {
         if (raw.isEmpty()) return null;
         Map<Enchantment, Integer> map = new LinkedHashMap<>(raw.size());
-        Registry<Enchantment> reg = RegistryAccess.registryAccess().getRegistry(RegistryKey.ENCHANTMENT);
         for (String entry : raw) {
             String[] parts = entry.split(";", 2);
             if (parts[0].isBlank()) continue;
-            String name = parts[0].trim().toLowerCase(Locale.ROOT);
-            Enchantment ench = reg.get(NamespacedKey.minecraft(name));
-            if (ench == null) {
-                if (log != null) log.warning("Unknown enchantment '" + parts[0] + "'");
-                continue;
-            }
+            Enchantment ench = resolve(RegistryKey.ENCHANTMENT, "enchantment", parts[0], problems);
+            if (ench == null) continue;
             int level = 1;
             if (parts.length == 2) {
                 try { level = Integer.parseInt(parts[1].trim()); }
                 catch (NumberFormatException ex) {
-                    if (log != null) log.warning("Invalid enchantment level in '" + entry + "'");
+                    problems.add("Invalid enchantment level in '" + entry + "'");
                 }
             }
             map.put(ench, level);
@@ -278,11 +299,11 @@ public final class ItemBuilder {
         return map.isEmpty() ? null : map;
     }
 
-    private static Color parseColor(String raw, String fieldName, Logger log) {
+    private static Color parseColor(String raw, String fieldName, List<String> problems) {
         if (raw == null || raw.isBlank()) return null;
         String[] parts = raw.split(",");
         if (parts.length != 3) {
-            if (log != null) log.warning("Invalid " + fieldName + " value '" + raw + "', expected R,G,B");
+            problems.add("Invalid " + fieldName + " value '" + raw + "', expected R,G,B");
             return null;
         }
         try {
@@ -291,24 +312,20 @@ public final class ItemBuilder {
             int b = clampByte(Integer.parseInt(parts[2].trim()));
             return Color.fromRGB(r, g, b);
         } catch (NumberFormatException ex) {
-            if (log != null) log.warning("Invalid " + fieldName + " value '" + raw + "'");
+            problems.add("Invalid " + fieldName + " value '" + raw + "'");
             return null;
         }
     }
 
     private static int clampByte(int v) { return Math.max(0, Math.min(255, v)); }
 
-    private static List<PotionEffect> parsePotionEffects(List<String> raw, Logger log) {
+    private static List<PotionEffect> parsePotionEffects(List<String> raw, List<String> problems) {
         if (raw.isEmpty()) return null;
-        Registry<PotionEffectType> reg = RegistryAccess.registryAccess().getRegistry(RegistryKey.MOB_EFFECT);
         List<PotionEffect> out = new ArrayList<>(raw.size());
         for (String entry : raw) {
             String[] parts = entry.split(";");
-            PotionEffectType type = reg.get(NamespacedKey.minecraft(parts[0].trim().toLowerCase(Locale.ROOT)));
-            if (type == null) {
-                if (log != null) log.warning("Unknown potion effect '" + parts[0] + "'");
-                continue;
-            }
+            PotionEffectType type = resolve(RegistryKey.MOB_EFFECT, "potion effect", parts[0], problems);
+            if (type == null) continue;
             int duration = parts.length > 1 ? parseIntOrDefault(parts[1], 200) : 200;
             int amplifier = parts.length > 2 ? parseIntOrDefault(parts[2], 0) : 0;
             out.add(new PotionEffect(type, duration, amplifier));
@@ -316,43 +333,26 @@ public final class ItemBuilder {
         return out.isEmpty() ? null : out;
     }
 
-    private static List<Pattern> parseBannerPatterns(List<String> raw, Logger log) {
+    private static List<Pattern> parseBannerPatterns(List<String> raw, List<String> problems) {
         if (raw.isEmpty()) return null;
-        Registry<PatternType> reg = RegistryAccess.registryAccess().getRegistry(RegistryKey.BANNER_PATTERN);
         List<Pattern> out = new ArrayList<>(raw.size());
         for (String entry : raw) {
             String[] parts = entry.split(";", 2);
-            if (parts.length != 2) continue;
+            if (parts.length != 2) {
+                problems.add("Invalid banner pattern '" + entry + "', expected color;pattern");
+                continue;
+            }
             DyeColor color;
             try { color = DyeColor.valueOf(parts[0].trim().toUpperCase(Locale.ROOT)); }
             catch (IllegalArgumentException ex) {
-                if (log != null) log.warning("Unknown banner color '" + parts[0] + "'");
+                problems.add("Unknown banner color '" + parts[0] + "'");
                 continue;
             }
-            PatternType type = reg.get(NamespacedKey.minecraft(parts[1].trim().toLowerCase(Locale.ROOT)));
-            if (type == null) {
-                if (log != null) log.warning("Unknown banner pattern '" + parts[1] + "'");
-                continue;
-            }
+            PatternType type = resolve(RegistryKey.BANNER_PATTERN, "banner pattern", parts[1], problems);
+            if (type == null) continue;
             out.add(new Pattern(color, type));
         }
         return out.isEmpty() ? null : out;
-    }
-
-    private static TrimMaterial resolveTrimMaterial(String name, Logger log) {
-        if (name == null || name.isBlank()) return null;
-        TrimMaterial mat = RegistryAccess.registryAccess().getRegistry(RegistryKey.TRIM_MATERIAL)
-                .get(NamespacedKey.minecraft(name.toLowerCase(Locale.ROOT)));
-        if (mat == null && log != null) log.warning("Unknown trim material '" + name + "'");
-        return mat;
-    }
-
-    private static TrimPattern resolveTrimPattern(String name, Logger log) {
-        if (name == null || name.isBlank()) return null;
-        TrimPattern pat = RegistryAccess.registryAccess().getRegistry(RegistryKey.TRIM_PATTERN)
-                .get(NamespacedKey.minecraft(name.toLowerCase(Locale.ROOT)));
-        if (pat == null && log != null) log.warning("Unknown trim pattern '" + name + "'");
-        return pat;
     }
 
     private static int parseIntOrDefault(String raw, int fallback) {
@@ -375,11 +375,7 @@ public final class ItemBuilder {
         if (desc.itemName()    != null) meta.itemName(desc.itemName());
         if (desc.lore()        != null) meta.lore(desc.lore());
 
-        if (desc.customModelData() != null) {
-            CustomModelDataComponent component = meta.getCustomModelDataComponent();
-            component.setFloats(List.of((float) desc.customModelData().intValue()));
-            meta.setCustomModelDataComponent(component);
-        }
+        if (desc.customModelData() != null) meta.setCustomModelData(desc.customModelData());
         if (desc.itemModel()       != null) meta.setItemModel(desc.itemModel());
         if (desc.unbreakable()     != null) meta.setUnbreakable(desc.unbreakable());
 
@@ -460,10 +456,8 @@ public final class ItemBuilder {
             }
         }
         if (desc.customModelData() != null) {
-            if (meta == null) return false;
-            List<Float> floats = meta.getCustomModelDataComponent().getFloats();
-            if (floats.isEmpty()
-                    || Float.compare(floats.get(0), desc.customModelData().floatValue()) != 0) return false;
+            if (meta == null || !meta.hasCustomModelData()) return false;
+            if (meta.getCustomModelData() != desc.customModelData()) return false;
         }
         if (desc.itemModel() != null) {
             if (meta == null) return false;
@@ -527,7 +521,7 @@ public final class ItemBuilder {
         }
         if (desc.skullOwner() != null) {
             if (!(meta instanceof SkullMeta skull)) return false;
-            org.bukkit.OfflinePlayer owner = skull.getOwningPlayer();
+            OfflinePlayer owner = skull.getOwningPlayer();
             return owner != null && desc.skullOwner().equalsIgnoreCase(owner.getName());
         }
         return true;

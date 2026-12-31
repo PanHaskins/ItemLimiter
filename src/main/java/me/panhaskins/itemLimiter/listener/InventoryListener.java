@@ -7,16 +7,20 @@ import me.panhaskins.itemLimiter.utils.Messager;
 import me.panhaskins.itemLimiter.utils.SchedulerUtil;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.AbstractHorseInventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.PlayerInventory;
 import me.panhaskins.itemLimiter.utils.ItemUtils;
 
 import java.util.ArrayList;
@@ -35,7 +39,8 @@ public class InventoryListener implements Listener {
     private final ConfigItems items;
     private final String inventoryLimitMsg;
     private final String inventoryWarningMsg;
-    private final Map<UUID, Long> pickupCooldowns = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> limitMessageTimes = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> warningMessageTimes = new ConcurrentHashMap<>();
 
     public InventoryListener(ItemLimiter plugin) {
         this.plugin = plugin;
@@ -53,19 +58,26 @@ public class InventoryListener implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        pickupCooldowns.remove(event.getPlayer().getUniqueId());
+        limitMessageTimes.remove(event.getPlayer().getUniqueId());
+        warningMessageTimes.remove(event.getPlayer().getUniqueId());
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPickup(EntityPickupItemEvent event) {
         if (!(event.getEntity() instanceof Player player)) return;
         ItemStack itemStack = event.getItem().getItemStack();
-        if (handleIncomingItem(player, itemStack)) {
-            event.setCancelled(true);
-        }
+        int before = itemStack.getAmount();
+        if (!handleIncomingItem(player, itemStack, before, true)) return;
+        event.setCancelled(true);
+        if (itemStack.getAmount() == before) return;
+
+        // Cancelling reverts the old stack's count, replace it with the rest
+        ItemStack rest = itemStack.clone();
+        rest.setAmount(itemStack.getAmount() + event.getRemaining());
+        event.getItem().setItemStack(rest);
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onInventoryClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
         Inventory clicked = event.getClickedInventory();
@@ -77,7 +89,11 @@ public class InventoryListener implements Listener {
             if (clicked == playerInv) return;
             ItemStack clickedStack = event.getCurrentItem();
             if (clickedStack == null || clickedStack.getType().isAir()) return;
-            if (handleIncomingItem(player, clickedStack)) event.setCancelled(true);
+            boolean allowPartial = event.getSlotType() != InventoryType.SlotType.RESULT;
+            if (handleIncomingItem(player, clickedStack, clickedStack.getAmount(), allowPartial)) {
+                if (allowPartial) event.setCurrentItem(clickedStack);
+                event.setCancelled(true);
+            }
             return;
         }
 
@@ -86,33 +102,44 @@ public class InventoryListener implements Listener {
                     || action == InventoryAction.PLACE_SOME || action == InventoryAction.SWAP_WITH_CURSOR) {
                 ItemStack cursorStack = event.getCursor();
                 if (cursorStack.getType().isAir()) return;
-                if (handleIncomingItem(player, cursorStack)) event.setCancelled(true);
+                int amount = action == InventoryAction.PLACE_ONE ? 1 : cursorStack.getAmount();
+                if (handleIncomingItem(player, cursorStack, amount, true)) event.setCancelled(true);
             }
         }
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onInventoryDrag(InventoryDragEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
         if (event.getView().getTopInventory() == player.getInventory()) return;
         int playerStart = event.getView().getTopInventory().getSize();
-        boolean placing = false;
-        for (int slot : event.getInventorySlots()) {
-            if (slot >= playerStart) { placing = true; break; }
+        int incoming = 0;
+        for (Map.Entry<Integer, ItemStack> entry : event.getNewItems().entrySet()) {
+            if (entry.getKey() < playerStart) continue;
+            ItemStack current = event.getView().getItem(entry.getKey());
+            incoming += entry.getValue().getAmount() - (current == null ? 0 : current.getAmount());
         }
-        if (!placing) return;
-        ItemStack draggedStack = event.getOldCursor();
-        if (draggedStack.getType().isAir()) return;
-        if (handleIncomingItem(player, draggedStack)) event.setCancelled(true);
+        if (incoming <= 0) return;
+        // oldCursor is a copy, partial moves would duplicate items
+        if (handleIncomingItem(player, event.getOldCursor(), incoming, false)) event.setCancelled(true);
     }
 
     @EventHandler
     public void onInventoryClose(InventoryCloseEvent event) {
         if (event.getPlayer() instanceof Player player) {
             Inventory top = event.getView().getTopInventory();
-            Inventory container = top == player.getInventory() ? null : top;
+            // Other close reasons may mean the container is gone or out of reach
+            Inventory container = event.getReason() == InventoryCloseEvent.Reason.PLAYER && isStorage(top) ? top : null;
             SchedulerUtil.runForEntity(plugin, player, () -> checkInventory(player, container));
         }
+    }
+
+    private static boolean isStorage(Inventory inventory) {
+        return switch (inventory.getType()) {
+            case CHEST, BARREL, SHULKER_BOX, ENDER_CHEST, HOPPER, DISPENSER, DROPPER ->
+                    inventory.getLocation() != null && !(inventory instanceof AbstractHorseInventory);
+            default -> false;
+        };
     }
 
     /**
@@ -121,7 +148,8 @@ public class InventoryListener implements Listener {
      * allow unlimited amounts.
      */
     private void checkInventory(Player player, Inventory returnInv) {
-        ItemStack[] contents = player.getInventory().getContents();
+        PlayerInventory inventory = player.getInventory();
+        ItemStack[] contents = inventory.getContents();
         Map<String, Integer> kept = new HashMap<>(contents.length);
         List<ItemStack> extras = new ArrayList<>(contents.length);
 
@@ -129,25 +157,16 @@ public class InventoryListener implements Listener {
             ItemStack stack = contents[i];
             if (stack == null || stack.getType().isAir()) continue;
             ItemUtils.capEnchantments(stack, items, player);
-            ItemRule rule = items.getItem(stack).orElse(null);
-            if (rule == null) continue;
-            if (!rule.worlds().appliesIn(player.getWorld().getName())) continue;
-            if (rule.exception().appliesTo(player, stack)) continue;
+            List<ItemRule> rules = items.getInventoryRules(stack, player);
+            if (rules.isEmpty()) continue;
 
-            int limit = rule.limit().inInventory();
-            if (limit < 0) continue;
-            String key = rule.key();
-
-            if (limit == 0) {
-                extras.add(stack);
-                contents[i] = null;
-                continue;
+            int allowed = Integer.MAX_VALUE;
+            for (ItemRule rule : rules) {
+                allowed = Math.min(allowed, rule.limit().inInventory() - kept.getOrDefault(rule.key(), 0));
             }
-
-            int allowed = limit - kept.getOrDefault(key, 0);
             if (allowed <= 0) {
-                extras.add(stack);
-                contents[i] = null;
+                extras.add(stack.clone());
+                inventory.setItem(i, null);
                 continue;
             }
 
@@ -156,11 +175,11 @@ public class InventoryListener implements Listener {
                 extra.setAmount(stack.getAmount() - allowed);
                 extras.add(extra);
                 stack.setAmount(allowed);
+                inventory.setItem(i, stack);
             }
-            kept.merge(key, stack.getAmount(), Integer::sum);
+            for (ItemRule rule : rules) kept.merge(rule.key(), stack.getAmount(), Integer::sum);
         }
 
-        player.getInventory().setContents(contents);
         for (ItemStack extra : extras) {
             if (returnInv != null) {
                 Map<Integer, ItemStack> leftover = returnInv.addItem(extra);
@@ -172,56 +191,60 @@ public class InventoryListener implements Listener {
         if (!extras.isEmpty()) sendPickupMessage(player);
     }
 
-    private boolean handleIncomingItem(Player player, ItemStack stack) {
+    /** Returns true to cancel. Passing allowPartial mutates stack in place. */
+    private boolean handleIncomingItem(Player player, ItemStack stack, int amount, boolean allowPartial) {
         ItemUtils.capEnchantments(stack, items, player);
-        ItemRule rule = items.getItem(stack).orElse(null);
-        if (rule == null) return false;
-        if (!rule.worlds().appliesIn(player.getWorld().getName())) return false;
-        if (rule.exception().appliesTo(player, stack)) return false;
-        int limit = rule.limit().inInventory();
-        if (limit < 0) return false;
-        if (limit == 0) {
-            sendPickupMessage(player);
-            return true;
+        ItemRule rule = null;
+        int allowed = Integer.MAX_VALUE;
+        for (ItemRule candidate : items.getInventoryRules(stack, player)) {
+            int limit = candidate.limit().inInventory();
+            int left = limit - ItemUtils.countItems(player, candidate, items, limit);
+            if (left >= allowed) continue;
+            allowed = left;
+            rule = candidate;
         }
-
-        int current = ItemUtils.countItems(player, rule, items, limit);
-        int allowed = limit - current;
+        if (rule == null) return false;
         if (allowed <= 0) {
             sendPickupMessage(player);
             return true;
         }
 
-        if (stack.getAmount() > allowed) {
-            ItemStack allowedStack = stack.clone();
-            allowedStack.setAmount(allowed);
-            Map<Integer, ItemStack> leftover = player.getInventory().addItem(allowedStack);
-            int actuallyAdded = allowed;
-            for (ItemStack remaining : leftover.values()) {
-                actuallyAdded -= remaining.getAmount();
+        if (amount > allowed) {
+            if (allowPartial) {
+                ItemStack allowedStack = stack.clone();
+                allowedStack.setAmount(allowed);
+                Map<Integer, ItemStack> leftover = player.getInventory().addItem(allowedStack);
+                int actuallyAdded = allowed;
+                for (ItemStack remaining : leftover.values()) {
+                    actuallyAdded -= remaining.getAmount();
+                }
+                stack.setAmount(stack.getAmount() - actuallyAdded);
             }
-            stack.setAmount(stack.getAmount() - actuallyAdded);
             sendPickupMessage(player);
             return true;
         }
         if (!inventoryWarningMsg.isEmpty()) {
-            int remaining = allowed - stack.getAmount();
+            int remaining = allowed - amount;
             if (remaining > 0) {
                 String msg = inventoryWarningMsg
                         .replace("%remaining%", String.valueOf(remaining))
                         .replace("%item%", rule.key());
-                player.sendMessage(Messager.translate(msg));
+                sendThrottled(player, warningMessageTimes, msg);
             }
         }
         return false;
     }
 
     private void sendPickupMessage(Player player) {
+        sendThrottled(player, limitMessageTimes, inventoryLimitMsg);
+    }
+
+    static void sendThrottled(Player player, Map<UUID, Long> times, String message) {
         long now = System.currentTimeMillis();
-        Long last = pickupCooldowns.get(player.getUniqueId());
+        Long last = times.get(player.getUniqueId());
         if (last == null || now - last >= 2000L) {
-            pickupCooldowns.put(player.getUniqueId(), now);
-            player.sendMessage(Messager.translate(inventoryLimitMsg));
+            times.put(player.getUniqueId(), now);
+            Messager.sendMessage(player, message);
         }
     }
 }
